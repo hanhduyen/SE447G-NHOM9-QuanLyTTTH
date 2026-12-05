@@ -113,7 +113,7 @@
         </button>
 
         <!-- 5. Phân công HLV -->
-        <button onclick="openModal('modalAssignTrainer')" class="sidebar-item w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl transition hover:bg-gray-100/80 hover:text-black">
+        <button onclick="openModalAssignTrainer()" class="sidebar-item w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl transition hover:bg-gray-100/80 hover:text-black">
           <i class="fa-solid fa-user-gear text-sm w-4 text-center"></i>
           <span>Phân công HLV</span>
         </button>
@@ -1868,42 +1868,53 @@
 
     // Mở modal phân công Huấn luyện viên
     async function openModalAssignTrainer(preselectSessionId = null) {
+      const sessionSel = document.getElementById('assignSessionSelect');
+      const trainerSel = document.getElementById('assignTrainerSelect');
+      if (sessionSel) sessionSel.innerHTML = '<option value="">Đang tải danh sách ca học...</option>';
+      if (trainerSel) trainerSel.innerHTML = '<option value="">Đang tải danh sách HLV...</option>';
+
       try {
-        if (!adminScheduleCache || adminScheduleCache.length === 0) {
-          const resS = await fetch(`${API_BASE}/api/admin/schedule`);
-          const dS = await resS.json();
-          if (dS.success) adminScheduleCache = dS.data;
-        }
+        const headers = getAdminAuthHeaders();
+        const [resS, resT] = await Promise.all([
+          fetch(`${API_BASE}/api/admin/schedule`, { headers }),
+          fetch(`${API_BASE}/api/admin/trainers`, { headers })
+        ]);
+        const [dS, dT] = await Promise.all([resS.json(), resT.json()]);
 
-        if (!adminTrainersCache || adminTrainersCache.length === 0) {
-          const resT = await fetch(`${API_BASE}/api/admin/trainers`);
-          const dT = await resT.json();
-          if (dT.success) adminTrainersCache = dT.data;
-        }
+        if (dS.success && Array.isArray(dS.data)) adminScheduleCache = dS.data;
+        if (dT.success && Array.isArray(dT.data)) adminTrainersCache = dT.data;
 
-        const sessionSel = document.getElementById('assignSessionSelect');
-        const trainerSel = document.getElementById('assignTrainerSelect');
+        const activeTrainers = (adminTrainersCache || []).filter(t => t.status === undefined || Number(t.status) === 1);
 
         if (sessionSel) {
-          sessionSel.innerHTML = adminScheduleCache.map(s => {
-            const dateStr = s.session_date ? s.session_date.split('T')[0] : '';
-            return `<option value="${s.id}" ${preselectSessionId === s.id ? 'selected' : ''}>
-              ${escapeHtml(s.class_name)} (${s.start_time} - ${s.end_time} | Ngày: ${dateStr} | ${escapeHtml(s.room_name)})
-            </option>`;
-          }).join('');
+          if (!adminScheduleCache || adminScheduleCache.length === 0) {
+            sessionSel.innerHTML = '<option value="">Chưa có ca học nào trong lịch</option>';
+          } else {
+            sessionSel.innerHTML = adminScheduleCache.map(s => {
+              const dateStr = s.session_date ? s.session_date.split('T')[0] : '';
+              return `<option value="${s.id}" ${Number(preselectSessionId) === Number(s.id) ? 'selected' : ''}>
+                ${escapeHtml(s.class_name)} (${s.start_time} - ${s.end_time} | Ngày: ${dateStr} | ${escapeHtml(s.room_name)})
+              </option>`;
+            }).join('');
+          }
         }
 
         if (trainerSel) {
-          trainerSel.innerHTML = adminTrainersCache.map(t => {
-            return `<option value="${t.id}">
-              ${escapeHtml(t.full_name)} (CM: ${escapeHtml(t.specialties || 'Thể hình')} · ĐT: ${t.phone || 'N/A'})
-            </option>`;
-          }).join('');
+          if (activeTrainers.length === 0) {
+            trainerSel.innerHTML = '<option value="">Không có HLV khả dụng</option>';
+          } else {
+            trainerSel.innerHTML = activeTrainers.map(t => {
+              return `<option value="${t.id}">
+                ${escapeHtml(t.full_name)} (CM: ${escapeHtml(t.specialties || 'Thể hình')} · ĐT: ${t.phone || 'N/A'})
+              </option>`;
+            }).join('');
 
-          if (preselectSessionId) {
-            const currentSession = adminScheduleCache.find(s => s.id === preselectSessionId);
-            if (currentSession && currentSession.trainer_id) {
-              trainerSel.value = currentSession.trainer_id;
+            const targetSessionId = Number(preselectSessionId || (sessionSel && sessionSel.value));
+            if (targetSessionId) {
+              const currentSession = adminScheduleCache.find(s => Number(s.id) === targetSessionId);
+              if (currentSession && currentSession.trainer_id) {
+                trainerSel.value = String(currentSession.trainer_id);
+              }
             }
           }
         }
@@ -1911,6 +1922,8 @@
         openModal('modalAssignTrainer');
       } catch (e) {
         console.error('Lỗi mở modal phân công:', e);
+        if (sessionSel) sessionSel.innerHTML = '<option value="">Lỗi tải danh sách ca học</option>';
+        if (trainerSel) trainerSel.innerHTML = '<option value="">Lỗi tải danh sách HLV</option>';
         openModal('modalAssignTrainer');
       }
     }
@@ -1928,10 +1941,12 @@
       }
 
       try {
+        const headers = getAdminAuthHeaders();
+        const adminId = Number(headers['x-admin-id']) || 1;
         const res = await fetch(`${API_BASE}/api/admin/assign-trainer`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ sessionId: Number(sessionId), trainerId: Number(trainerId), adminId: 1 })
+          headers,
+          body: JSON.stringify({ sessionId: Number(sessionId), trainerId: Number(trainerId), adminId })
         });
         const data = await res.json();
         if (data.success) {
