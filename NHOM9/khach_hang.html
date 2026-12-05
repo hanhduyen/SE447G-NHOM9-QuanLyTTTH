@@ -218,7 +218,7 @@
         <!-- Thẻ 2: Lớp học tiếp theo -->
         <div class="bg-white border border-gray-200 rounded-2xl p-5 shadow-xs">
           <div class="flex justify-between items-start mb-2">
-            <span class="text-xs text-gray-500 font-medium">Lớp học tiếp theo</span>
+            <span id="statNextTitle" class="text-xs text-gray-500 font-medium">Lớp học tiếp theo</span>
             <span class="w-8 h-8 rounded-lg bg-gray-100 flex items-center justify-center text-black text-xs"><i class="fa-regular fa-clock"></i></span>
           </div>
           <h3 id="statNextClass" class="text-lg font-bold text-black">Đang tải...</h3>
@@ -1321,18 +1321,30 @@
           document.getElementById('statPlanDaysLeft').innerText = '0 ngày';
         }
 
-        // Thẻ 2: Lớp học tiếp theo
+        // Thẻ 2: Lớp học tiếp theo / gần nhất
+        const nextTitleEl = document.getElementById('statNextTitle');
         if (nextSession) {
+          const isPast = Boolean(Number(nextSession.is_past));
+          if (nextTitleEl) nextTitleEl.innerText = isPast ? 'Lớp học gần nhất' : 'Lớp học tiếp theo';
           document.getElementById('statNextClass').innerText = nextSession.class_name;
           document.getElementById('statNextTime').innerText = `${getDayLabel(nextSession.starts_at)}: ${formatTime(nextSession.starts_at)} - ${formatTime(nextSession.ends_at)}`;
-          document.getElementById('statNextRoom').innerText = `(${nextSession.room_name})`;
+          document.getElementById('statNextRoom').innerText = isPast
+            ? `(${nextSession.room_name}) · Đã diễn ra`
+            : `(${nextSession.room_name})`;
           document.getElementById('statNextTrainer').innerText = nextSession.trainer_name || 'HLV Trung tâm';
-          document.getElementById('statNextAction').innerHTML = `
-            <button onclick="openCancelModal(${nextSession.booking_id}, '${nextSession.class_name}', '${formatTime(nextSession.starts_at)}')" class="text-red-600 hover:underline">Hủy ca</button>
-            <span class="mx-1 text-gray-300">·</span>
-            <button onclick="openRescheduleModal(${nextSession.booking_id}, '${nextSession.class_name}', '${formatTime(nextSession.starts_at)}')" class="text-black font-semibold hover:underline">Đổi ca</button>
-          `;
+          if (isPast) {
+            document.getElementById('statNextAction').innerHTML = `
+              <button onclick="switchTab('my-schedule')" class="text-black font-semibold hover:underline">Xem lịch của tôi →</button>
+            `;
+          } else {
+            document.getElementById('statNextAction').innerHTML = `
+              <button onclick="openCancelModal(${nextSession.booking_id}, '${nextSession.class_name}', '${formatTime(nextSession.starts_at)}')" class="text-red-600 hover:underline">Hủy ca</button>
+              <span class="mx-1 text-gray-300">·</span>
+              <button onclick="openRescheduleModal(${nextSession.booking_id}, '${nextSession.class_name}', '${formatTime(nextSession.starts_at)}')" class="text-black font-semibold hover:underline">Đổi ca</button>
+            `;
+          }
         } else {
+          if (nextTitleEl) nextTitleEl.innerText = 'Lớp học tiếp theo';
           document.getElementById('statNextClass').innerText = 'Chưa có lịch tiếp theo';
           document.getElementById('statNextTime').innerText = 'Bạn chưa đặt ca học nào';
           document.getElementById('statNextRoom').innerText = '';

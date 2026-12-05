@@ -47,14 +47,15 @@ router.get('/summary', async (req, res) => {
 
     const activeMembership = membershipRows.length > 0 ? membershipRows[0] : null;
 
-    // 3. Buổi học tiếp theo
-    const [nextSessionRows] = await db.query(`
+    // 3. Buổi học tiếp theo (ưu tiên lịch sắp tới; nếu đã qua hết thì lấy lịch gần nhất)
+    const bookedSessionBaseQuery = `
       SELECT d.DangKyID AS booking_id, b.BuoiHocID AS session_id,
              l.TenLop AS class_name, kh.TenKhoaHoc AS course_name,
              p.TenPhong AS room_name, tk.HoTen AS trainer_name,
-             CONCAT(b.NgayHoc, 'T', b.GioBatDau) AS starts_at,
-             CONCAT(b.NgayHoc, 'T', b.GioKetThuc) AS ends_at,
-             'booked' AS booking_status
+             CONCAT(DATE_FORMAT(b.NgayHoc, '%Y-%m-%d'), 'T', b.GioBatDau) AS starts_at,
+             CONCAT(DATE_FORMAT(b.NgayHoc, '%Y-%m-%d'), 'T', b.GioKetThuc) AS ends_at,
+             'booked' AS booking_status,
+             CASE WHEN TIMESTAMP(b.NgayHoc, b.GioKetThuc) < NOW() THEN 1 ELSE 0 END AS is_past
       FROM DangKyKhoaHoc d
       JOIN LopHoc l ON d.LopHocID = l.LopHocID
       JOIN KhoaHoc kh ON l.KhoaHocID = kh.KhoaHocID
@@ -62,28 +63,30 @@ router.get('/summary', async (req, res) => {
       JOIN Phong p ON b.PhongID = p.PhongID
       LEFT JOIN PhanCongHLV pc ON pc.BuoiHocID = b.BuoiHocID AND pc.TrangThai = 1 AND pc.VaiTroGiangDay = 1
       LEFT JOIN TaiKhoan tk ON tk.TaiKhoanID = pc.HuanLuyenVienID
-      WHERE d.KhachHangID = ? AND d.TrangThai IN (1, 2) AND b.TrangThai <> 3 AND b.NgayHoc >= CURRENT_DATE
+      WHERE d.KhachHangID = ? AND d.TrangThai IN (1, 2) AND b.TrangThai <> 3
+    `;
+
+    const [upcomingNextRows] = await db.query(`
+      ${bookedSessionBaseQuery}
+      AND TIMESTAMP(b.NgayHoc, b.GioKetThuc) >= NOW()
       ORDER BY b.NgayHoc ASC, b.GioBatDau ASC LIMIT 1
     `, [memberId]);
 
-    const nextSession = nextSessionRows.length > 0 ? nextSessionRows[0] : null;
+    let nextSession = upcomingNextRows.length > 0 ? upcomingNextRows[0] : null;
+    if (!nextSession) {
+      const [nearestPastRows] = await db.query(`
+        ${bookedSessionBaseQuery}
+        ORDER BY b.NgayHoc DESC, b.GioBatDau DESC LIMIT 1
+      `, [memberId]);
+      if (nearestPastRows.length > 0) {
+        nextSession = nearestPastRows[0];
+      }
+    }
 
     // 4. Các ca học sắp tới trong tuần
     const [upcomingSessions] = await db.query(`
-      SELECT d.DangKyID AS booking_id, b.BuoiHocID AS session_id,
-             l.TenLop AS class_name, kh.TenKhoaHoc AS course_name,
-             p.TenPhong AS room_name, tk.HoTen AS trainer_name,
-             CONCAT(b.NgayHoc, 'T', b.GioBatDau) AS starts_at,
-             CONCAT(b.NgayHoc, 'T', b.GioKetThuc) AS ends_at,
-             'booked' AS booking_status
-      FROM DangKyKhoaHoc d
-      JOIN LopHoc l ON d.LopHocID = l.LopHocID
-      JOIN KhoaHoc kh ON l.KhoaHocID = kh.KhoaHocID
-      JOIN BuoiHoc b ON b.LopHocID = l.LopHocID
-      JOIN Phong p ON b.PhongID = p.PhongID
-      LEFT JOIN PhanCongHLV pc ON pc.BuoiHocID = b.BuoiHocID AND pc.TrangThai = 1 AND pc.VaiTroGiangDay = 1
-      LEFT JOIN TaiKhoan tk ON tk.TaiKhoanID = pc.HuanLuyenVienID
-      WHERE d.KhachHangID = ? AND d.TrangThai IN (1, 2) AND b.TrangThai <> 3 AND b.NgayHoc >= CURRENT_DATE
+      ${bookedSessionBaseQuery}
+      AND TIMESTAMP(b.NgayHoc, b.GioKetThuc) >= NOW()
       ORDER BY b.NgayHoc ASC, b.GioBatDau ASC LIMIT 5
     `, [memberId]);
 

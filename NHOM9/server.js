@@ -609,34 +609,80 @@ app.get('/api/public/schedule', getPublicScheduleHandler);
 app.post('/api/admin/assign-trainer', async (req, res) => {
   try {
     const { sessionId, trainerId, adminId } = req.body;
+    const sId = Number(sessionId);
+    const tId = Number(trainerId);
+    const aId = Number(adminId || req.headers['x-admin-id']) || 1;
 
-    if (!sessionId || !trainerId) {
+    if (!sId || !tId) {
       return res.status(400).json({ success: false, message: 'Vui lòng chọn ca học và huấn luyện viên!' });
     }
 
-    // Kiểm tra HLV
-    const [hlvs] = await db.query('SELECT HuanLuyenVienID FROM HuanLuyenVien WHERE HuanLuyenVienID = ?', [trainerId]);
+    // Kiểm tra buổi học
+    const [sessions] = await db.query(
+      'SELECT BuoiHocID, DATE_FORMAT(NgayHoc, "%Y-%m-%d") AS NgayHoc, GioBatDau, GioKetThuc FROM BuoiHoc WHERE BuoiHocID = ?',
+      [sId]
+    );
+    if (sessions.length === 0) {
+      return res.status(404).json({ success: false, message: 'Buổi học không tồn tại!' });
+    }
+    const targetSession = sessions[0];
+
+    // Kiểm tra HLV đang hoạt động
+    const [hlvs] = await db.query(`
+      SELECT h.HuanLuyenVienID, t.HoTen, t.TrangThai
+      FROM HuanLuyenVien h
+      JOIN TaiKhoan t ON h.HuanLuyenVienID = t.TaiKhoanID
+      WHERE h.HuanLuyenVienID = ?
+    `, [tId]);
     if (hlvs.length === 0) {
       return res.status(404).json({ success: false, message: 'Huấn luyện viên không tồn tại!' });
     }
+    if (hlvs[0].TrangThai !== 1) {
+      return res.status(400).json({ success: false, message: `Huấn luyện viên "${hlvs[0].HoTen}" hiện đang bị khóa hoặc ngừng hoạt động!` });
+    }
 
-    // Kiểm tra đã có phân công chưa
-    const [existing] = await db.query('SELECT PhanCongID FROM PhanCongHLV WHERE BuoiHocID = ?', [sessionId]);
+    // Kiểm tra trùng lịch dạy với buổi học khác cùng khung giờ
+    const [conflicts] = await db.query(`
+      SELECT bh.BuoiHocID, DATE_FORMAT(bh.NgayHoc, '%Y-%m-%d') AS NgayHoc, bh.GioBatDau, bh.GioKetThuc, lh.TenLop
+      FROM PhanCongHLV pc
+      JOIN BuoiHoc bh ON pc.BuoiHocID = bh.BuoiHocID
+      JOIN LopHoc lh ON bh.LopHocID = lh.LopHocID
+      WHERE pc.HuanLuyenVienID = ?
+        AND pc.TrangThai = 1
+        AND bh.BuoiHocID <> ?
+        AND bh.NgayHoc = ?
+        AND (bh.GioBatDau < ? AND bh.GioKetThuc > ?)
+      LIMIT 1
+    `, [tId, sId, targetSession.NgayHoc, targetSession.GioKetThuc, targetSession.GioBatDau]);
+
+    if (conflicts.length > 0) {
+      const cf = conflicts[0];
+      return res.status(400).json({
+        success: false,
+        message: `Huấn luyện viên "${hlvs[0].HoTen}" bị trùng lịch dạy vào ngày ${cf.NgayHoc} (${cf.GioBatDau} - ${cf.GioKetThuc}) tại lớp "${cf.TenLop}"!`
+      });
+    }
+
+    // Kiểm tra đã có phân công HLV chính (VaiTroGiangDay = 1) chưa
+    const [existing] = await db.query(
+      'SELECT PhanCongID FROM PhanCongHLV WHERE BuoiHocID = ? AND VaiTroGiangDay = 1',
+      [sId]
+    );
 
     if (existing.length > 0) {
       await db.query(`
         UPDATE PhanCongHLV 
         SET HuanLuyenVienID = ?, NguoiPhanCongID = ?, NgayPhanCong = NOW(), TrangThai = 1
-        WHERE BuoiHocID = ?
-      `, [trainerId, adminId || 1, sessionId]);
+        WHERE PhanCongID = ?
+      `, [tId, aId, existing[0].PhanCongID]);
     } else {
       await db.query(`
         INSERT INTO PhanCongHLV (BuoiHocID, HuanLuyenVienID, VaiTroGiangDay, NguoiPhanCongID, NgayPhanCong, TrangThai)
         VALUES (?, ?, 1, ?, NOW(), 1)
-      `, [sessionId, trainerId, adminId || 1]);
+      `, [sId, tId, aId]);
     }
 
-    res.json({ success: true, message: 'Phân công huấn luyện viên thành công!' });
+    res.json({ success: true, message: `Phân công HLV "${hlvs[0].HoTen}" thành công!` });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
